@@ -86,7 +86,15 @@ async def control(op, channel, station, gain):
             if op == "stop":
                 job.stop.set()
         else:
-            if channel not in BLOCKS or not 0 < gain <= 49.6 or (op == "start" and not station):
+            if channel not in BLOCKS or (op == "start" and not station):
+                return dict(success=False, message="Check channel and station")
+            if gain is None:
+                key = f"SDR_MCP_DAB_GAIN_{channel}"
+                try:
+                    gain = float(os.getenv(key, "49.6"))
+                except ValueError:
+                    return dict(success=False, message=f"Invalid gain in {key}")
+            if not 0 < gain <= 49.6:
                 return dict(success=False, message="Check channel, station and gain (0 < dB <= 49.6)")
             if not hardware_lock.acquire(False):
                 return busy_response()
