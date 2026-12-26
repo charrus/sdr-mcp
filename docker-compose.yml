@@ -9,7 +9,7 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       RTL_TCP_HOST: host.docker.internal
-      RTL_TCP_PORT: "1234"
+      RTL_TCP_PORT: "1235"
       DEMOD_HOST: 0.0.0.0
       DEMOD_PORT: "8000"
       SDR_AUDIO_MODE: udp

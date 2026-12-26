@@ -9,13 +9,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+from contextlib import aclosing
 
 import websockets
 from websockets.exceptions import ConnectionClosed
 
 from .audio_stream import get_audio_relay
-from .fm_demod import demod_fm_mono
+from .fm_demod import StreamingFM
 from .handlers.state import get_sdr_capture, get_sdr_processor, set_mock_mode, should_use_mock
+from .hardware import busy_response, exclusive, recording_active
 from .processor import SDRProcessor
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,7 @@ class SDRWebSocketServer:
         self.host = host
         self.port = port
         self.connected_clients: set[websockets.WebSocketServerProtocol] = set()
+        self.ready = asyncio.Event()
         self.is_running = False
         self.capture_task: asyncio.Task | None = None
         self.audio_task: asyncio.Task | None = None
@@ -75,41 +79,101 @@ class SDRWebSocketServer:
 
     async def initialize_sdr(self) -> bool:
         """Initialize SDR hardware or fall back to mock IQ."""
+        if recording_active.is_set():
+            return False
         capture = self.sdr_capture
         if should_use_mock():
             return await capture.initialize()
 
-        if await capture.initialize():
+        # A preceding MCP tune already owns the USB interface.
+        if capture.sdr is not None or await capture.initialize():
             return True
 
+        if getattr(capture, "serial_number", None) is not None:
+            return False
         logger.warning("RTL-SDR init failed - enabling mock IQ for WebSocket stream")
         set_mock_mode(True)
         return await get_sdr_capture().initialize()
 
     async def start_capture_loop(self):
         """Main capture and processing loop."""
+        if recording_active.is_set():
+            return busy_response()
         logger.info("Starting SDR capture loop with FM audio")
 
-        while self.is_running:
+        demod = None
+        next_spectrum = 0.0
+        async with aclosing(self._sample_blocks()) as blocks:
+            async for samples in blocks:
+                try:
+                    if samples is not None:
+                        now = asyncio.get_running_loop().time()
+                        if self.connected_clients and now >= next_spectrum:
+                            next_spectrum = now + 0.25
+                            spectrum_data = self.processor.process_samples(samples)
+                            # The dashboard only needs the latest row, not the entire history.
+                            spectrum_data["waterfall"] = spectrum_data["waterfall"][-1:]
+                            await self._broadcast(json.dumps(spectrum_data))
+
+                        if self.audio_enabled and self.connected_clients and not self._relay.running:
+                            if demod is None:
+                                demod = StreamingFM(float(self.sdr_capture.sample_rate))
+                            pcm = demod.process(samples)
+                            if pcm.size:
+                                await self._broadcast_binary(pcm.tobytes())
+
+                    await asyncio.sleep(0.1 if samples is None else 0)
+
+                except Exception as e:
+                    logger.error("Error in capture loop: %s", e, exc_info=True)
+                    await asyncio.sleep(1)
+
+    async def _sample_blocks(self):
+        """Keep USB transfers queued while the event loop filters and sends audio."""
+        driver = self.sdr_capture.sdr
+        if not hasattr(driver, "read_samples_async"):
+            while self.is_running:
+                yield await self.sdr_capture.read_samples(131072)
+            return
+
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue(maxsize=4)
+        stopping = threading.Event()
+
+        def enqueue(block):
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(block)
+
+        def receive(samples, context):
+            if stopping.is_set():
+                driver.cancel_read_async()
+            else:
+                loop.call_soon_threadsafe(enqueue, samples.copy())
+
+        def read():
             try:
-                samples = await self.sdr_capture.read_samples(1024 * 1024)
+                driver.read_samples_async(receive, 131072)
+            finally:
+                loop.call_soon_threadsafe(enqueue, None)
 
-                if samples is not None:
-                    spectrum_data = self.processor.process_samples(samples)
-
-                    if self.connected_clients:
-                        await self._broadcast(json.dumps(spectrum_data))
-
-                    if self.audio_enabled and self.connected_clients and not self._relay.running:
-                        pcm = demod_fm_mono(samples, float(self.sdr_capture.sample_rate))
-                        if pcm.size:
-                            await self._broadcast_binary(pcm.tobytes())
-
-                await asyncio.sleep(0.1)
-
-            except Exception as e:
-                logger.error("Error in capture loop: %s", e, exc_info=True)
-                await asyncio.sleep(1)
+        worker = asyncio.create_task(asyncio.to_thread(read))
+        try:
+            while self.is_running:
+                block = await queue.get()
+                if block is None:
+                    logger.error("Continuous USB read ended unexpectedly")
+                    return
+                yield block
+        finally:
+            stopping.set()
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+            except Exception:
+                logger.exception("USB stream failed")
 
     async def start_audio_loop(self):
         """Drain sidecar UDP audio into WebSocket clients."""
@@ -149,7 +213,7 @@ class SDRWebSocketServer:
 
         self.connected_clients -= disconnected_clients
 
-    async def handle_client(self, websocket: websockets.WebSocketServerProtocol, path: str):
+    async def handle_client(self, websocket: websockets.WebSocketServerProtocol, path: str | None = None):
         logger.info("New SDR client connected: %s", websocket.remote_address)
         self.connected_clients.add(websocket)
 
@@ -188,6 +252,10 @@ class SDRWebSocketServer:
         command = data.get("command")
         params = data.get("params", {})
 
+        if recording_active.is_set():
+            await websocket.send(json.dumps({"type": "response", "command": command, **busy_response()}))
+            return
+
         try:
             if command == "set_frequency":
                 frequency = params.get("frequency")
@@ -225,11 +293,13 @@ class SDRWebSocketServer:
             response = {"type": "error", "command": command, "message": str(e)}
             await websocket.send(json.dumps(response))
 
+    @exclusive(cancel=True)
     async def start(self):
         if not await self.initialize_sdr():
             logger.error("Failed to initialize SDR - server not starting")
             return
 
+        server = None
         self._loop = asyncio.get_running_loop()
         self._ensure_relay_subscription()
         self.is_running = True
@@ -251,12 +321,19 @@ class SDRWebSocketServer:
                 self.port,
             )
 
+            self.ready.set()
             await server.wait_closed()
 
         except Exception as e:
             logger.error("Error starting SDR WebSocket server: %s", e, exc_info=True)
         finally:
             self.is_running = False
+            self.ready.clear()
+            self._relay.unsubscribe(self._on_sidecar_audio)
+            self._relay_subscribed = False
+            if server is not None and hasattr(server, "close"):
+                server.close()
+                await server.wait_closed()
             for task in (self.capture_task, self.audio_task):
                 if task:
                     task.cancel()
@@ -268,6 +345,8 @@ class SDRWebSocketServer:
             await self.sdr_capture.close()
 
     async def stop(self):
+        if recording_active.is_set():
+            return busy_response()
         logger.info("Stopping SDR WebSocket server")
         self.is_running = False
 

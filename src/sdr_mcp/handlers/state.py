@@ -61,11 +61,15 @@ def set_mock_mode(enabled: bool | None) -> None:
     _sdr_capture = None
 
 
+def default_serial() -> str | None:
+    return os.getenv("SDR_MCP_SERIAL")
+
+
 def should_use_mock() -> bool:
     """Whether the active capture path should use synthetic IQ."""
     if _mock_mode is True:
         return True
-    if _mock_mode is False:
+    if _mock_mode is False or default_serial() is not None:
         return False
     if _sdr_capture is not None:
         # Auto mode with a capture already chosen: report what is actually in use.
@@ -102,6 +106,7 @@ def get_sdr_capture() -> SDRCapture:
             _sdr_capture = MockSDRCapture()
         else:
             _sdr_capture = SDRCapture()
+            _sdr_capture.serial_number = default_serial()
     return _sdr_capture
 
 

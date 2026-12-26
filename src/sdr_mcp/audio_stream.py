@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import threading
 from collections.abc import Callable
@@ -137,5 +138,5 @@ class AudioRelay:
 def get_audio_relay() -> AudioRelay:
     global _relay
     if _relay is None:
-        _relay = AudioRelay()
+        _relay = AudioRelay(host=os.getenv("SDR_AUDIO_BIND_HOST", DEFAULT_AUDIO_HOST))
     return _relay

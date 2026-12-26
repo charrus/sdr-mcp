@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from ..hardware import exclusive
 from ..rds import decode_rds
 from .state import _sdr_semaphore, get_sdr_capture, should_use_mock
 
@@ -21,7 +22,7 @@ TUNE_OFFSET_HZ = 250e3  # keep the station away from the RTL-SDR DC spike
 FLUSH_SAMPLES = 1 << 16
 
 
-async def decode_station_rds(frequency_mhz: float, duration_s: float = 10.0) -> dict[str, Any]:
+async def _decode_station_rds(frequency_mhz: float, duration_s: float = 10.0) -> dict[str, Any]:
     """Tune to an FM station, capture `duration_s` seconds and decode PI, PS, PTY and RadioText."""
     if not FM_MIN_MHZ <= frequency_mhz <= FM_MAX_MHZ:
         return {
@@ -39,7 +40,8 @@ async def decode_station_rds(frequency_mhz: float, duration_s: float = 10.0) -> 
         sample_rate = float(capture.sample_rate)
         total = int(sample_rate * duration_s)
         async with _sdr_semaphore:
-            await capture.set_frequency(frequency_mhz * 1e6 + TUNE_OFFSET_HZ)
+            if not await capture.set_frequency(frequency_mhz * 1e6 + TUNE_OFFSET_HZ):
+                raise RuntimeError("Receiver retune failed")
             await capture.read_samples(FLUSH_SAMPLES)  # drop samples from before the retune
             iq = await capture.read_samples_contiguous(total)
         if iq is None:
@@ -66,3 +68,6 @@ async def decode_station_rds(frequency_mhz: float, duration_s: float = 10.0) -> 
         "message": message,
         **rds,
     }
+
+
+decode_station_rds = exclusive(_decode_station_rds)

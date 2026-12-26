@@ -6,9 +6,12 @@ from fastmcp import FastMCP
 
 from .tools import register_tools
 from .tools.agentic import sdr_agentic_assist, sdr_sampling_hint
+from .tools.dab import sdr_dab
+from .tools.sensors import sdr_sensors
 from .tools.device import sdr_device
 from .tools.gnuradio import sdr_gnuradio
 from .tools.online import sdr_online
+from .tools.recording import sdr_recording
 from .tools.spectrum import sdr_spectrum
 from .tools.stations import sdr_stations
 
@@ -18,9 +21,12 @@ register_tools(mcp)
 __all__ = [
     "mcp",
     "sdr_agentic_assist",
+    "sdr_dab",
+    "sdr_sensors",
     "sdr_device",
     "sdr_gnuradio",
     "sdr_online",
+    "sdr_recording",
     "sdr_sampling_hint",
     "sdr_spectrum",
     "sdr_stations",

@@ -17,6 +17,7 @@ Five portmanteau tools replace the original 17 individual tools. Each uses an `o
 | `tune_preset` | `preset_name` | Longwave presets |
 | `scan` | `start_freq`, `end_freq`, `step_size` (MHz) | Channel-power sweep, peaks >= 10 dB above the median floor (max 2000 channels; FM band at 0.1 MHz takes ~5 s) |
 | `rds` | `frequency_mhz`, `duration_s` (2-60, default 10) | Decode RDS of an FM station: PI, PS name (+ `ps_dynamic`), PTY, RadioText |
+| `fm_directory` | Optional `start_freq`, `end_freq` (default 87.5–108 MHz), `gain` (auto), `duration_s` (2–10, default 10 per peak) | Sweep in 100 kHz steps and decode RDS under one receiver lock. Allow several minutes. Only complete PS names count as identified. `snr_db` is power above the sweep median, not calibrated SNR. Check `mock_mode` and `restored`. |
 | `mock_mode` | `mock_enabled` (bool, omit=query) | Synthetic IQ when no dongle |
 
 ## `sdr_spectrum`
@@ -29,6 +30,21 @@ Five portmanteau tools replace the original 17 individual tools. Each uses an `o
 | `stop_websocket` | — | Stop stream server |
 
 See [MOCK_SDR.md](MOCK_SDR.md) for mock mode, PyPI research, and env vars (`SDR_MCP_MOCK`).
+
+## `sdr_recording`
+
+| Operation | Params | Description |
+|-----------|--------|-------------|
+| `start` | `duration_seconds=30`, `sample_rate_hz=1024000` | Schedule bounded real raw-IQ capture; returns ID/paths/state promptly |
+| `status` | `recording_id` (optional, latest by default) | Poll progress and terminal/error state |
+| `stop` | `recording_id` (optional) | Request cooperative stop; poll until finalized |
+
+Requires an already initialized real device; no mock fallback. Saves little-endian
+complex64 `.c64` plus JSON under `~/rf-captures/sdr/`. Limits: 120 s, 256 MiB/file,
+2 GiB directory budget, 64 MiB free-disk reserve. Supported rates: 250–300 kHz or
+900001–1024000 Hz. Recording exclusively owns the dongle; stop WebSocket/native-FM
+streaming first. Frequency/gain are preserved; altered sample rate is restored.
+See [RAW_IQ_RECORDING.md](RAW_IQ_RECORDING.md) for schema, decoding, and recovery.
 
 ## `sdr_stations`
 
@@ -59,6 +75,16 @@ See [MOCK_SDR.md](MOCK_SDR.md) for mock mode, PyPI research, and env vars (`SDR_
 
 **Modes:** `fm`, `am`, `usb`, `lsb`  
 **Sources:** `rtl_tcp` (Windows host), `hackrf` (Linux/USB)
+
+### Docker audio relay binding
+
+The host audio relay defaults to `127.0.0.1:7355`. If the GNU Radio container
+sends PCM to `host.docker.internal`, set `SDR_AUDIO_BIND_HOST` in the **SDR-MCP
+host process** to the host-gateway IP that hostname resolves to inside Docker.
+For example, `SDR_AUDIO_BIND_HOST=172.17.0.1` receives the container's packets
+without exposing the UDP listener on every host interface. Restart SDR-MCP after
+changing it. Keep the container's `SDR_AUDIO_HOST=host.docker.internal` setting;
+that controls the sender's destination, not the receiver's bind address.
 
 ---
 

@@ -70,6 +70,7 @@ Or double-click `web_sota\start.bat`.
 | [GNURADIO.md](docs/GNURADIO.md) | GNU Radio sidecar (Docker + rtl_tcp) |
 | [HACKRF.md](docs/HACKRF.md) | HackRF TX licensing + **hardware buying guide** |
 | [MOCK_SDR.md](docs/MOCK_SDR.md) | Synthetic IQ demo mode (no dongle) |
+| [RAW_IQ_RECORDING.md](docs/RAW_IQ_RECORDING.md) | Bounded background real-IQ recording, format, ownership, recovery |
 | [OSCILLOSCOPE_MCP.md](docs/OSCILLOSCOPE_MCP.md) | USB oscilloscope MCP feasibility |
 
 **New to SDR?** Open the dashboard → **Help** (horizontal tabs) or read [SDR_TECHNOLOGY.md](docs/SDR_TECHNOLOGY.md).

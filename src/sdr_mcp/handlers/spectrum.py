@@ -6,12 +6,14 @@ import asyncio
 import logging
 from typing import Any
 
+from ..hardware import busy_response, exclusive, hardware_lock, recording_active
 from . import state
 from .state import get_sdr_capture, get_sdr_processor, should_use_mock
 
 logger = logging.getLogger(__name__)
 
 
+@exclusive
 async def get_spectrum() -> dict[str, Any]:
     """Get current spectrum data with conversational analysis and AI sampling."""
     try:
@@ -143,21 +145,28 @@ async def get_waterfall() -> dict[str, Any]:
 
 async def start_websocket_server(host: str = "localhost", port: int = 8765) -> dict[str, Any]:
     """Start the WebSocket server for real-time spectrum streaming."""
+    if hardware_lock.locked():
+        return busy_response()
     try:
         from ..websocket_server import SDRWebSocketServer
 
-        if state._websocket_server is None:
-            state._websocket_server = SDRWebSocketServer(host=host, port=port)
-
         if state._websocket_task and not state._websocket_task.done():
-            return {
-                "success": True,
-                "already_running": True,
-                "websocket_url": f"ws://{host}:{port}",
-                "message": f"WebSocket server already running on ws://{host}:{port}",
-            }
-
-        state._websocket_task = asyncio.create_task(state._websocket_server.start())
+            return busy_response()
+        server = state._websocket_server = SDRWebSocketServer(host=host, port=port)
+        task = state._websocket_task = asyncio.create_task(server.start())
+        ready = asyncio.create_task(server.ready.wait())
+        try:
+            await asyncio.wait((task, ready), return_when=asyncio.FIRST_COMPLETED)
+            if task.done() or not server.ready.is_set():
+                if not task.cancelled():
+                    task.result()
+                return {"success": False, "message": "WebSocket startup failed; check receiver and bind address"}
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+        finally:
+            ready.cancel()
 
         return {
             "success": True,
@@ -171,6 +180,8 @@ async def start_websocket_server(host: str = "localhost", port: int = 8765) -> d
 
 async def stop_websocket_server() -> dict[str, Any]:
     """Stop the WebSocket server for real-time streaming."""
+    if recording_active.is_set():
+        return busy_response()
     try:
         if state._websocket_task and not state._websocket_task.done():
             state._websocket_task.cancel()
@@ -178,11 +189,9 @@ async def stop_websocket_server() -> dict[str, Any]:
                 await state._websocket_task
             except asyncio.CancelledError:
                 pass
-            state._websocket_task = None
-
-        if state._websocket_server:
-            await state._websocket_server.stop()
-            state._websocket_server = None
+        # start() cleans up the listener and handle while still holding the lease.
+        state._websocket_task = None
+        state._websocket_server = None
 
         return {"success": True, "message": "WebSocket server stopped"}
     except Exception as e:

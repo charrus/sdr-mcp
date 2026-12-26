@@ -10,10 +10,12 @@ import numpy as np
 
 from ..capture import SDRCapture
 from ..frequency_db import Band, get_frequency_database
+from ..hardware import exclusive
 from .state import (
     MAX_FREQ_MHZ,
     MIN_FREQ_MHZ,
     _sdr_semaphore,
+    default_serial,
     get_mock_mode_label,
     get_open_hardware_capture,
     get_sdr_capture,
@@ -57,7 +59,8 @@ async def _sweep_channel_powers(capture: Any, grid_hz: np.ndarray, step_hz: floa
         pending &= np.abs(grid_hz - center) > SCAN_DC_GUARD_HZ + half_width
         if not pending.any():
             return
-        await capture.set_frequency(center)
+        if not await capture.set_frequency(center):
+            raise RuntimeError("Receiver retune failed")
         await capture.read_samples(16384)  # flush samples from before the retune
         samples = await capture.read_samples(SCAN_FFT_SIZE * SCAN_AVERAGES)
         if samples is None or len(samples) < SCAN_FFT_SIZE * SCAN_AVERAGES:
@@ -200,11 +203,34 @@ async def list_devices() -> dict[str, Any]:
         }
 
 
-async def initialize(device_index: int = 0) -> dict[str, Any]:
+@exclusive
+async def initialize(device_index: int | None = None, serial_number: str | None = None) -> dict[str, Any]:
     """Initialize the SDR device for operation."""
-    del device_index
     try:
         capture = get_sdr_capture()
+        if device_index is not None and serial_number is not None:
+            return {"success": False, "message": "Specify either serial_number or device_index, not both"}
+        if device_index is None and serial_number is None and isinstance(capture, SDRCapture):
+            serial_number = default_serial()
+        if serial_number is not None:
+            if not isinstance(capture, SDRCapture):
+                return {"success": False, "message": "Serial selection requires real hardware"}
+            try:
+                device_index = capture.resolve_serial(serial_number)
+            except ValueError as exc:
+                return {"success": False, "message": str(exc)}
+        else:
+            if device_index is None:
+                device_index = 0
+            if device_index < 0 or (isinstance(capture, SDRCapture) and device_index >= len(capture.list_devices())):
+                return {"success": False, "message": f"Invalid SDR device index: {device_index}"}
+        if isinstance(capture, SDRCapture) and capture.sdr is not None:
+            await capture.close()
+            if capture.sdr is not None:
+                return {"success": False, "message": "Could not release the current SDR device"}
+        capture.device_index = device_index
+        if isinstance(capture, SDRCapture):
+            capture.serial_number = serial_number
         success = await capture.initialize()
 
         if success:
@@ -224,6 +250,7 @@ async def initialize(device_index: int = 0) -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+@exclusive
 async def set_frequency(frequency_mhz: float) -> dict[str, Any]:
     """Set the center frequency for SDR capture."""
     try:
@@ -251,6 +278,19 @@ async def set_frequency(frequency_mhz: float) -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+@exclusive
+async def set_ppm(ppm: int | None) -> dict[str, Any]:
+    if type(ppm) is not int or not -200 <= ppm <= 200:
+        return {"success": False, "message": "ppm must be an integer from -200 to 200"}
+    try:
+        capture = get_sdr_capture()
+        await asyncio.to_thread(capture.apply_ppm, ppm)
+        return {"success": True, "freq_correction": capture.freq_correction, "message": f"Correction: {ppm} ppm"}
+    except Exception as exc:
+        return {"success": False, "message": str(exc)}
+
+
+@exclusive
 async def set_gain(gain: str = "auto") -> dict[str, Any]:
     """Set the SDR gain level."""
     try:
@@ -281,6 +321,7 @@ async def set_gain(gain: str = "auto") -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+@exclusive
 async def tune_preset(preset_name: str) -> dict[str, Any]:
     """Tune to a predefined frequency preset with rich conversational guidance."""
     try:
@@ -444,6 +485,7 @@ async def get_status() -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+@exclusive
 async def configure_mock_mode(mock_enabled: bool | None = None) -> dict[str, Any]:
     """Enable, disable, or query mock IQ mode (None = auto when no dongle)."""
     try:
@@ -473,7 +515,7 @@ async def configure_mock_mode(mock_enabled: bool | None = None) -> dict[str, Any
         return {"success": False, "error": str(e)}
 
 
-async def scan_frequencies(start_freq: float, end_freq: float, step_size: float = 1.0) -> dict[str, Any]:
+async def _scan_frequencies(start_freq: float, end_freq: float, step_size: float = 1.0) -> dict[str, Any]:
     """Scan frequency range with AI-powered analysis and conversational reporting."""
     try:
         if start_freq < MIN_FREQ_MHZ or end_freq > MAX_FREQ_MHZ:
@@ -653,3 +695,6 @@ async def scan_frequencies(start_freq: float, end_freq: float, step_size: float 
             },
             "error": str(e),
         }
+
+
+scan_frequencies = exclusive(_scan_frequencies)

@@ -8,7 +8,7 @@ import os
 import signal
 import sys
 
-from gnuradio import analog, blocks, filter, gr
+from gnuradio import analog, blocks, filter, gr, network
 from osmosdr import source
 
 
@@ -28,7 +28,13 @@ def build_audio_sink(audio_rate: float):
 
     host = os.getenv("SDR_AUDIO_HOST", "127.0.0.1")
     port = int(os.getenv("SDR_AUDIO_PORT", "7355"))
-    return blocks.udp_sink(gr.sizeof_float, 1, host, port)
+    #return blocks.udp_sink(gr.sizeof_float, 1, host, port)
+    return network.udp_sink(
+        gr.sizeof_float, 1, host, port,
+        0,      # Raw PCM, no packet header
+        1472,   # UDP payload size
+        False,  # No empty EOF packet
+        )
 
 
 def build_receiver(

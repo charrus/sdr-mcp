@@ -1,11 +1,11 @@
-FROM ubuntu:22.04
+FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && apt-get install -y \
         gnuradio \
-        python3-gnuradio \
+        gnuradio \
         gr-osmosdr \
         rtl-sdr \
         soapysdr-tools \
@@ -23,6 +23,6 @@ EXPOSE 8000
 ENV DEMOD_HOST=0.0.0.0
 ENV DEMOD_PORT=8000
 ENV RTL_TCP_HOST=host.docker.internal
-ENV RTL_TCP_PORT=1234
+ENV RTL_TCP_PORT=1235
 
 CMD ["python3", "/app/demod_service.py"]

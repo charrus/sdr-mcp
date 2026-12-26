@@ -6,6 +6,43 @@ import numpy as np
 from scipy import signal
 
 
+class StreamingFM:
+    """Continuous UK broadcast FM, centred on the tuned frequency."""
+
+    def __init__(self, rate: float):
+        self.step = max(1, int(rate // 256000))
+        self.rate = rate / self.step
+        self.rf = signal.butter(8, min(93000, rate * 0.44), fs=rate, output="sos")
+        self.rf_state = np.zeros((len(self.rf), 2), complex)
+        self.af = signal.butter(8, [45, 14000], "bandpass", fs=self.rate, output="sos")
+        self.af_state = np.zeros((len(self.af), 2))
+        self.pole = np.exp(-1 / (50e-6 * self.rate))
+        self.de_state = np.zeros(1)
+        self.offset = 0
+        self.previous = 0j
+        self.tick = 0.0
+        self.last = 0.0
+
+    def process(self, iq: np.ndarray) -> np.ndarray:
+        # Isolate the station before the nonlinear FM discriminator.
+        filtered, self.rf_state = signal.sosfilt(self.rf, iq, zi=self.rf_state)
+        channel = filtered[self.offset :: self.step]
+        self.offset = (self.offset - len(iq)) % self.step
+        if not channel.size:
+            return np.empty(0, dtype="<f4")
+        phase = np.angle(channel * np.conj(np.r_[self.previous, channel[:-1]]))
+        self.previous = channel[-1]
+        audio, self.af_state = signal.sosfilt(self.af, phase * (self.rate / (2 * np.pi * 75000)), zi=self.af_state)
+        audio, self.de_state = signal.lfilter([1 - self.pole], [1, -self.pole], audio, zi=self.de_state)
+        # Carry fractional output timing and the interpolation boundary across reads.
+        span = len(audio) * 48000
+        ticks = np.arange(self.tick, span, self.rate)
+        self.tick += len(ticks) * self.rate - span
+        pcm = np.interp(ticks / 48000, np.arange(len(audio) + 1), np.r_[self.last, audio])
+        self.last = audio[-1]
+        return np.clip(pcm, -1, 1).astype("<f4")
+
+
 def demod_fm_mono(
     iq: np.ndarray,
     sample_rate: float,

@@ -6,6 +6,7 @@ import logging
 
 import numpy as np
 
+from .capture import default_ppm
 from .mock_iq import MockIQGenerator
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ class MockSDRCapture:
         self.sample_rate = 2.048e6
         self.center_freq = 227e6
         self.gain = "auto"
-        self.freq_correction = 60
+        self.freq_correction = default_ppm()
         self._generator = MockIQGenerator(
             sample_rate=self.sample_rate,
             center_freq=self.center_freq,
@@ -41,6 +42,9 @@ class MockSDRCapture:
         self._generator.center_freq = frequency
         logger.info("Mock frequency set to %.1f MHz", frequency / 1e6)
         return True
+
+    def apply_ppm(self, ppm: int) -> None:
+        self.freq_correction = ppm
 
     async def set_gain(self, gain: str) -> bool:
         self.gain = gain
