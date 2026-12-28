@@ -1,0 +1,8 @@
+# Satellite images via MCP
+
+`sdr_satellite` uses the local SatDump catalogue `~/.config/satdump/satdump_tles.txt`. Refresh it in SatDump if missing or older than 14 days. Passes need decimal latitude and longitude; east is positive. Predictions are geometric (UTC, zero altitude, no terrain). They do not imply the transmitter is on.
+
+- `{"operation":"passes","satellite":"M2-4","latitude":51.5,"longitude":-0.1,"hours":24,"min_elevation":20}`. Also accepts `M2-3` and `ISS`. For ISS pictures use `sdr_sstv` during announced transmissions.
+- Change `passes` to `schedule` to request one next Meteor pass. `capture` starts immediately for `seconds` (2–1060). Verify `frequency_hz` before use (137900000 default; 137100000 or 137912500 also accepted). Set `gain_db` as appropriate. Jobs do not survive server restart. A busy radio at acquisition fails the job; there is no forced takeover. Do not overlap external SDR jobs.
+- `status` and `stop` inspect or cancel the latest job. Live jobs require `rtl_sdr`, an idle configured `SDR_MCP_SERIAL` (avoid numeric indices), and SatDump on PATH. The 1 MS/s unsigned IQ capture is corrected for predicted Doppler after capture, then processed by SatDump at 72 and, if necessary, 80 ksymbol/s. Temporary raw files are removed on ordinary exit. A hard kill may leave files behind.
+- `{"operation":"decode","recording":"pass.cu8"}` reprocesses already centred unsigned interleaved 1 MS/s IQ (up to 2 GiB) directly under `~/.local/share/sdr-mcp-images/`. No radio or TLE needed. Images are kept in unique job directories. Archive manually: jobs require at least 9 GiB free and at most 6 GiB already in the image directory. Use only with trusted clients and local files.
