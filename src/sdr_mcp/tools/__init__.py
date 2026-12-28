@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
-from . import agentic, dab, device, gnuradio, online, recording, satellite, sensors, spectrum, sstv, stations
+from . import agentic, dab, device, gnuradio, iq, online, recording, satellite, sensors, spectrum, sstv, stations
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -16,6 +16,7 @@ def register_tools(mcp: FastMCP) -> None:
     device.register(mcp)
     spectrum.register(mcp)
     recording.register(mcp)
+    iq.register(mcp)
     stations.register(mcp)
     online.register(mcp)
     gnuradio.register(mcp)
